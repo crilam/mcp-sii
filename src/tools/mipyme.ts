@@ -4,7 +4,7 @@ import { SessionManager } from '../session';
 import { RegistroSesiones } from '../registroSesiones';
 import { envolverParaMcp } from '../erroresSesion';
 import * as core from '../core/mipyme';
-import { schemaListEmpresas, schemaListDteEmitidos, schemaListDteRecibidos, schemaListBorradores, schemaEmitirDte, schemaGuardarBorrador, paramsDocumento } from '../core/schemas/mipyme';
+import { schemaListEmpresas, schemaListDteEmitidos, schemaListDteRecibidos, schemaListBorradores, schemaEmitirDte, schemaGuardarBorrador, paramsDocumento, schemaDatosReceptor } from '../core/schemas/mipyme';
 
 // Orden de resolución de la empresa, el mismo que el resto del proyecto: el
 // parámetro de la llamada gana, si no vino cae a SII_EMPRESA_RUT, y si tampoco
@@ -58,6 +58,19 @@ export function registerMipymeTools(server: McpServer, registro: RegistroSesione
         empresaRut: empresaPedida(empresa_rut), tipoDte: tipo_dte, fechaDesde: fecha_desde,
         fechaHasta: fecha_hasta, emisorRut: emisor_rut, folio, pagina,
       }))
+  );
+
+  server.tool(
+    'sii_mipyme_datos_receptor',
+    'Datos que el SII tiene registrados para un TERCERO por su RUT: razón social, DIRECCIONES ' +
+    '(con comuna y ciudad) y actividades económicas. Los lee del autocompletado del receptor en el ' +
+    'formulario de factura del Sistema de Facturación Gratuito, que es la única vía del SII que ' +
+    'entrega la dirección de otro contribuyente (sii_contribuyente_situacion_tributaria no la trae). ' +
+    'Requiere sesión iniciada con un RUT que opere al menos una empresa en el portal mipyme, pero ' +
+    'el RUT consultado puede ser cualquiera. Solo lectura: NO emite ni guarda borradores.',
+    schemaDatosReceptor,
+    async ({ rut, receptor_rut, empresa_rut }) =>
+      envolverParaMcp(() => core.datosReceptor(registro, rut, receptor_rut, empresaPedida(empresa_rut)))
   );
 
   server.tool(

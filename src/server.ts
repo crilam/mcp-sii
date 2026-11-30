@@ -9,6 +9,7 @@ import { registerIndicadoresTools } from './tools/indicadores';
 import { registerVehiculosTools } from './tools/vehiculos';
 import { registerActividadesEconomicasTools } from './tools/actividadesEconomicas';
 import { registerMisiiTools } from './tools/misii';
+import { registerContribuyenteTools } from './tools/contribuyente';
 import { registerDteVerificacionTools } from './tools/dteVerificacion';
 import { registerF29Tools } from './tools/f29';
 import { registerRcvEscrituraTools } from './tools/rcvEscritura';
@@ -42,6 +43,7 @@ export function createServer(): McpServer {
   registerVehiculosTools(server);
   registerActividadesEconomicasTools(server);
   registerMisiiTools(server, registro);
+  registerContribuyenteTools(server);
   registerDteVerificacionTools(server, registro);
   registerF29Tools(server, registro);
   registerRcvEscrituraTools(server, registro);

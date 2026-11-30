@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { MipymeHttpScraper, BorradorMipyme, FiltrosDteEmitidos, DteEmitidosResult, FiltrosDteRecibidos, DteRecibidosResult, EmitirDteParams, PrevisualizacionDte, DteEmitido, BorradorGuardado, FiltrosRespaldoXml, RespaldoXmlResult } from '../scrapers/mipymeHttp';
+import { MipymeHttpScraper, BorradorMipyme, FiltrosDteEmitidos, DteEmitidosResult, FiltrosDteRecibidos, DteRecibidosResult, EmitirDteParams, PrevisualizacionDte, DteEmitido, BorradorGuardado, FiltrosRespaldoXml, RespaldoXmlResult, DatosReceptor } from '../scrapers/mipymeHttp';
 import { SiiHttpClient } from '../http';
 import { SessionManager, Empresa } from '../session';
 import { EjecutorSesion } from '../registroSesiones';
@@ -67,6 +67,18 @@ export async function respaldoXml(
   return ejecutor.ejecutar(rut, async sesion => {
     const http = new MipymeHttpScraper(new SiiHttpClient(sesion), sesion);
     return http.respaldoXml(filtros);
+  });
+}
+
+export async function datosReceptor(
+  ejecutor: EjecutorSesion<SessionManager>,
+  rut: string,
+  receptorRut: string,
+  empresaRut?: string
+): Promise<DatosReceptor> {
+  return ejecutor.ejecutar(rut, async sesion => {
+    const http = new MipymeHttpScraper(new SiiHttpClient(sesion), sesion);
+    return http.datosReceptor(receptorRut, empresaRut);
   });
 }
 

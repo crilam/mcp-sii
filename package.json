@@ -17,6 +17,7 @@
     "verificar-f29-propuesta": "ts-node src/scripts/verificarF29Propuesta.ts",
     "verificar-respaldo-xml": "ts-node src/scripts/verificarRespaldoXml.ts",
     "verificar-situacion-tributaria": "ts-node src/scripts/verificarSituacionTributaria.ts",
+    "verificar-datos-receptor": "ts-node src/scripts/verificarDatosReceptor.ts",
     "relevar-metodos": "ts-node src/scripts/relevarMetodosSdi.ts",
     "relevar-indicadores": "ts-node src/scripts/relevarIndicadores.ts",
     "relevar-params": "ts-node src/scripts/relevarParamsSdi.ts",
