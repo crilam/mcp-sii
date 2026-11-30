@@ -1,8 +1,9 @@
 import { SiiHttpClient } from '../http';
 import { Empresa, SessionManager } from '../session';
-import { rutEsValido } from '../rut';
+import { rutEsValido, partirRut, digitoVerificador } from '../rut';
 import {
   EscrituraRechazadaPorSii, EmpresaNoAutorizada, SelectorEmpresasVacio, PortalSiiNoDisponible,
+  RecursoNoEncontrado,
 } from '../erroresConsulta';
 import { marcarSeguro } from '../idempotenciaEscritura';
 import { esperar, pausaConfigurada, tercerNivelHabilitado } from '../ritmoSii';
@@ -869,6 +870,86 @@ export function parseEmisorDesdeFormulario(html: string): EmisorFormulario {
   };
 }
 
+// --- Datos de un receptor (tercero) -----------------------------------------
+//
+// El formulario de emisión autocompleta al receptor: al ingresar su DV, el JS
+// del portal (`enviaCGI` en validaFacEx.js) REENVÍA el formulario entero a
+// `mipeGenFacEx.cgi` y el CGI devuelve la misma página con los datos que el SII
+// tiene registrados para ese RUT. Es la única vía conocida para leer del SII la
+// DIRECCIÓN de un tercero: la consulta pública de situación tributaria no la
+// entrega. No emite ni graba nada; es el mismo request que hace el navegador
+// antes de que el usuario llene el detalle.
+//
+// Los datos vienen igual que los del emisor: en arreglos JavaScript embebidos,
+// cerrados con una fila centinela de "0".
+//
+//   recptorDir   = [["DIRECCION","COMUNA","CIUDAD"], ..., ["0","0","0"]]
+//   recptoActEco = [["CODIGO","GLOSA"], ..., ["0","0"]]
+
+export interface DireccionReceptor {
+  direccion: string;
+  comuna: string;
+  /** Muchas veces viene vacía: el SII no la tiene para todas las direcciones. */
+  ciudad: string;
+}
+
+export interface ActividadReceptor {
+  codigo: number | null;
+  glosa: string;
+}
+
+export interface DatosReceptor {
+  rut: string;
+  razonSocial: string | null;
+  direcciones: DireccionReceptor[];
+  actividades: ActividadReceptor[];
+  /** RUT de la empresa con la que se abrió el formulario (el "emisor" de contexto). */
+  consultadoDesde: string;
+}
+
+// Filas de un arreglo JS de arreglos de strings, hasta la centinela "0".
+function filasArregloJs(html: string, nombre: string): string[][] {
+  const literal = new RegExp(`var\\s+${nombre}\\s*=\\s*(\\[[\\s\\S]*?\\]\\s*\\])\\s*;`, 'i').exec(html)?.[1];
+  if (!literal) return [];
+  const filas: string[][] = [];
+  for (const fila of literal.matchAll(/\[([^[\]]*)\]/g)) {
+    const celdas = [...fila[1].matchAll(/"([^"]*)"/g)].map(m => decodificarEntidades(m[1]).trim());
+    if (celdas.length === 0 || celdas[0] === '0') break;
+    filas.push(celdas);
+  }
+  return filas;
+}
+
+/**
+ * Lee del formulario de emisión los datos del receptor que el SII autocompletó.
+ * Devuelve `razonSocial: null` y listas vacías si el portal no completó nada.
+ */
+export function parseReceptorDesdeFormulario(html: string, rut: string, consultadoDesde: string): DatosReceptor {
+  const etiqueta = /<input\b[^>]*\bname\s*=\s*["']EFXP_RZN_SOC_RECEP["'][^>]*>/i.exec(html)?.[0] ?? '';
+  const razon = decodificarEntidades(/\bvalue\s*=\s*["']([^"']*)["']/i.exec(etiqueta)?.[1] ?? '').trim();
+
+  return {
+    rut,
+    razonSocial: razon === '' ? null : razon,
+    direcciones: filasArregloJs(html, 'recptorDir').map(c => ({
+      direccion: c[0] ?? '', comuna: c[1] ?? '', ciudad: c[2] ?? '',
+    })),
+    actividades: filasArregloJs(html, 'recptoActEco').map(c => ({
+      codigo: /^\d+$/.test(c[0] ?? '') ? Number(c[0]) : null,
+      glosa: c[1] ?? '',
+    })),
+    consultadoDesde,
+  };
+}
+
+// El mensaje de un `alert('...')` que el CGI mete en la página cuando rechaza el
+// RUT (p. ej. "Rut Receptor no existe"). Null si no hay.
+function alertaDelPortal(html: string): string | null {
+  const m = /alert\s*\(\s*(["'])([\s\S]*?)\1\s*\)/i.exec(html.replace(/<script[^>]*src=[^>]*><\/script>/gi, ''));
+  const texto = m ? decodificarEntidades(m[2]).replace(/\\n/g, ' ').trim() : '';
+  return texto === '' ? null : texto;
+}
+
 // arrFecha = ["2026","08","11"] → "2026-08-11", el formato que espera el CGI.
 function fechaDesdeArreglo(html: string): string {
   const fila = /var\s+arrFecha\s*=\s*\[([^\]]*)\]/i.exec(html)?.[1] ?? '';
@@ -1052,6 +1133,46 @@ export class MipymeHttpScraper {
         totalPaginas: this.parseTotalPaginas(html),
         empresaRut,
       };
+    });
+  }
+
+  /**
+   * Datos que el SII tiene registrados para un TERCERO (razón social,
+   * direcciones con comuna y ciudad, actividades), leídos del autocompletado
+   * del receptor en el formulario de factura. Requiere una sesión con al menos
+   * una empresa en Facturación Gratuita, pero el RUT consultado puede ser
+   * cualquiera. Solo lectura: no emite ni graba borradores.
+   */
+  async datosReceptor(rutReceptor: string, empresaRut?: string): Promise<DatosReceptor> {
+    const { rut, dv } = partirRut(rutReceptor, 'RUT del receptor');
+    if (dv !== digitoVerificador(rut)) {
+      throw new Error(`RUT ${rut}-${dv} inválido: para ${rut} el dígito verificador es ${digitoVerificador(rut)}.`);
+    }
+    this.session.assertPuedeEntregarCookieJar();
+
+    return this.session.conEmpresaExclusiva(async () => {
+      const empresas = this.parseEmpresas(await this.http.get(SEL_EMPRESA_URL));
+      const resuelta = this.resolverEmpresa(empresas, empresaRut);
+      await this.http.postForm(SEL_EMPRESA_URL, { RUT_EMP: resuelta });
+
+      const formHtml = await this.http.get(FORM_EMISION_URL, { PTDC_CODIGO: '33' });
+      this.assertEmpresaSeleccionada(formHtml);
+
+      // Mismo POST que dispara `enviaCGI`: el formulario completo con RUT y DV.
+      const campos = parseCamposFormulario(formHtml, 'VIEW_EFXP');
+      campos.EFXP_RUT_RECEP = rut;
+      campos.EFXP_DV_RECEP = dv;
+      const html = await this.http.postForm(FORM_EMISION_URL, campos, { charset: 'latin1' });
+      this.assertEmpresaSeleccionada(html);
+
+      const datos = parseReceptorDesdeFormulario(html, `${rut}-${dv}`, resuelta);
+      if (datos.razonSocial === null && datos.direcciones.length === 0) {
+        const alerta = alertaDelPortal(html);
+        throw new RecursoNoEncontrado(
+          `El SII no autocompletó datos para el RUT ${rut}-${dv}`
+          + (alerta ? ` (el portal respondió: "${alerta}").` : '.'));
+      }
+      return datos;
     });
   }
 

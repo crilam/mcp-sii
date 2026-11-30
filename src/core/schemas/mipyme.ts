@@ -141,6 +141,14 @@ export const schemaRespaldoXml = {
     .describe(`Máximo de descargas al SII para cubrir el rango (default ${MAX_TRAMOS_POR_DEFECTO}). Cada tramo agrega ~2s de latencia y retiene el lock de la empresa.`),
 };
 
+export const schemaDatosReceptor = {
+  rut: z.string().min(1).describe(RUT_DESC),
+  receptor_rut: z.string().min(1)
+    .describe('RUT del tercero a consultar, con dígito verificador (ej. "76857567-3"). Puede ser cualquier contribuyente.'),
+  empresa_rut: z.string().optional()
+    .describe('Empresa del portal desde la que se hace la consulta. Si se omite, se resuelve solo si este RUT opera una única empresa en el portal.'),
+};
+
 export const schemaListBorradores = {
   rut: z.string().min(1).describe(RUT_DESC),
   // Los borradores cuelgan de la empresa ACTIVA de la sesión del portal. Sin
